@@ -23,3 +23,7 @@ Run the tests with `cargo test --locked`.
 ## Current scope
 
 The cache stores artifacts by content. Build graph invalidation, garbage collection and shared cache coordination are future work.
+
+## Input limits
+
+File inputs must be regular files and are limited to 16 MiB per file. Standard input is limited to 16 MiB.

@@ -1,7 +1,8 @@
+mod input;
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
-    io::{self, Read, Write},
+    fs,
+    io::{self, Write},
     path::Path,
     process::ExitCode,
 };
@@ -17,7 +18,19 @@ fn get(root: &Path, key: &str) -> Result<Vec<u8>, String> {
     {
         return Err("invalid cache key".into());
     }
-    let bytes = fs::read(root.join(key)).map_err(|e| e.to_string())?;
+    let path = root.join(key);
+    if !fs::symlink_metadata(&path)
+        .map_err(|error| error.to_string())?
+        .file_type()
+        .is_file()
+    {
+        return Err("expected a regular cache entry without symlinks".into());
+    }
+    let bytes = input::bytes(
+        input::open_file(path).map_err(|e| e.to_string())?,
+        16 * 1024 * 1024,
+    )
+    .map_err(|e| e.to_string())?;
     if digest(&bytes) != key {
         return Err("cache digest mismatch".into());
     }
@@ -45,17 +58,13 @@ fn run(args: &[String]) -> Result<Vec<u8>, String> {
     match args {
         [mode, root, key] if mode == "get" => get(Path::new(root), key),
         [mode] if mode == "digest" => {
-            let mut bytes = Vec::new();
-            io::stdin()
-                .read_to_end(&mut bytes)
-                .map_err(|e| e.to_string())?;
+            let bytes =
+                input::bytes(io::stdin().lock(), 16 * 1024 * 1024).map_err(|e| e.to_string())?;
             Ok(format!("{}\n", digest(&bytes)).into_bytes())
         }
         [mode, root] if mode == "put" => {
-            let mut bytes = Vec::new();
-            io::stdin()
-                .read_to_end(&mut bytes)
-                .map_err(|e| e.to_string())?;
+            let bytes =
+                input::bytes(io::stdin().lock(), 16 * 1024 * 1024).map_err(|e| e.to_string())?;
             Ok(format!("{}\n", put(Path::new(root), &bytes)?).into_bytes())
         }
         _ => Err("usage: atto-cache digest | put DIRECTORY | get DIRECTORY KEY".into()),
@@ -63,7 +72,17 @@ fn run(args: &[String]) -> Result<Vec<u8>, String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<_> = env::args().skip(1).collect();
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().map_err(|_| "arguments must be UTF-8"))
+        .collect::<Result<Vec<_>, _>>();
+    let args = match args {
+        Ok(args) => args,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
     match run(&args).and_then(|bytes| io::stdout().write_all(&bytes).map_err(|e| e.to_string())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
